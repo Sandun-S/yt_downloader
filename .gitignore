@@ -1,5 +1,5 @@
-server
-yt-night-queue
+/server
+/yt-night-queue
 data/
 downloads/
 *.db
