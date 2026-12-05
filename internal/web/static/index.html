@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YT Night Queue</title>
+  <style>
+    :root {
+      --bg: #0c0e12;
+      --surface: #14171e;
+      --surface-2: #1a1e27;
+      --border: #242936;
+      --border-strong: #32394a;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --ok-bg: rgba(16, 185, 129, 0.12);
+      --ok-text: #34d399;
+      --warn-bg: rgba(245, 158, 11, 0.12);
+      --warn-text: #fbbf24;
+      --err-bg: rgba(239, 68, 68, 0.12);
+      --err-text: #f87171;
+      --radius: 8px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .num { font-variant-numeric: tabular-nums; }
+
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 24px 16px 64px;
+    }
+
+    /* Header */
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 24px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Pills & Badges */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+    }
+    .pill.ok { background: var(--ok-bg); color: var(--ok-text); border-color: transparent; }
+    .pill.warn { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
+    .pill.err { background: var(--err-bg); color: var(--err-text); border-color: transparent; }
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    /* Buttons */
+    button, .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    button:hover, .btn:hover { background: #222733; border-color: var(--border-strong); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+    button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+    button.sm, .btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
+    button.danger:hover { color: var(--err-text); border-color: rgba(239,68,68,0.4); }
+
+    /* Cards & Form */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      margin-bottom: 20px;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+    .form-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+      margin-bottom: 5px;
+    }
+    input[type="text"], input[type="url"], input[type="time"], select {
+      width: 100%;
+      height: 38px;
+      padding: 0 12px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--primary); }
+    input::placeholder { color: var(--text-dim); }
+
+    .form-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 4px;
+    }
+    .btn-group { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    /* Filter Tabs */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+    .tab {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+    .tab:hover { background: var(--surface); color: var(--text); }
+    .tab.active {
+      background: var(--surface);
+      border-color: var(--border);
+      color: var(--text);
+    }
+
+    /* Job List */
+    .job-list { display: flex; flex-direction: column; gap: 10px; }
+    .job {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .job-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .job-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text);
+      word-break: break-word;
+      margin: 0 0 4px;
+    }
+    .job-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .tag {
+      padding: 1px 7px;
+      border-radius: 5px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .job-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    /* Progress */
+    .progress-wrap { margin-top: 10px; }
+    .progress-bar {
+      width: 100%;
+      height: 6px;
+      background: var(--bg);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--primary);
+      transition: width 0.25s ease;
+    }
+    .progress-stats {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 5px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .error-box {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: var(--err-bg);
+      color: var(--err-text);
+      font-size: 12px;
+      word-break: break-word;
+    }
+
+    .empty {
+      text-align: center;
+      padding: 40px 16px;
+      color: var(--text-dim);
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 520px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .modal-header h2 { margin: 0; font-size: 16px; font-weight: 600; }
+    .file-list {
+      max-height: 300px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .file-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    .file-name { word-break: break-all; color: var(--text); }
+    textarea {
+      width: 100%;
+      min-height: 140px;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      resize: vertical;
+    }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      display: none;
+      z-index: 60;
+    }
+    .toast.show { display: block; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>YT Night Queue</h1>
+        <span id="window-pill" class="pill"><span class="dot"></span> Loading...</span>
+      </div>
+      <div class="header-actions">
+        <span id="clock-pill" class="pill num">--:--</span>
+        <button id="pause-all-btn" type="button" onclick="toggleGlobalPause()">Pause All</button>
+        <button type="button" onclick="openSettings()">Schedule</button>
+      </div>
+    </header>
+
+    <section class="card">
+      <form id="add-form" class="form-grid" onsubmit="return false;">
+        <div>
+          <label for="url-input">YouTube Video or Playlist URL</label>
+          <input id="url-input" type="url" required placeholder="https://www.youtube.com/playlist?list=..." />
+        </div>
+        <div class="form-row">
+          <div>
+            <label for="quality-select">Quality</label>
+            <select id="quality-select">
+              <option value="1080">1080p (Full HD)</option>
+              <option value="720" selected>720p (HD)</option>
+              <option value="480">480p (SD)</option>
+              <option value="360">360p (Data Saver)</option>
+              <option value="270">270p (Low)</option>
+              <option value="audio">Audio Only (MP3)</option>
+            </select>
+          </div>
+          <div>
+            <label for="items-input">Playlist Items (optional)</label>
+            <input id="items-input" type="text" placeholder="e.g. 1-5 or 1,3,7" />
+          </div>
+          <div>
+            <label for="subfolder-input">Subfolder (optional)</label>
+            <input id="subfolder-input" type="text" placeholder="e.g. courses (inside /yt)" />
+          </div>
+        </div>
+        <div class="form-actions">
+          <div class="btn-group">
+            <button type="button" class="primary" onclick="submitJob('scheduled')">Queue for Night</button>
+            <button type="button" onclick="submitJob('immediate')">Download Now</button>
+          </div>
+          <button type="button" id="direct-btn" onclick="extractDirectLinks()">Get Direct Links (IDM)</button>
+        </div>
+      </form>
+    </section>
+
+    <div class="toolbar">
+      <div class="tabs" id="filter-tabs">
+        <button class="tab active" data-filter="all" onclick="setFilter('all')">All</button>
+        <button class="tab" data-filter="queued" onclick="setFilter('queued')">Queued</button>
+        <button class="tab" data-filter="downloading" onclick="setFilter('downloading')">Downloading</button>
+        <button class="tab" data-filter="completed" onclick="setFilter('completed')">Completed</button>
+        <button class="tab" data-filter="failed" onclick="setFilter('failed')">Failed</button>
+      </div>
+      <span id="queue-summary" class="num" style="font-size:12px; color:var(--text-muted);"></span>
+    </div>
+
+    <div id="job-list" class="job-list"></div>
+  </div>
+
+  <!-- Schedule Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>Night Download Schedule</h2>
+        <button type="button" class="sm" onclick="closeModal('settings-modal')">Close</button>
+      </div>
+      <div class="form-grid">
+        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; color:var(--text);">
+          <input id="night-enabled" type="checkbox" style="width:auto; height:auto;" />
+          Only run scheduled downloads inside night window
+        </label>
+        <div class="form-row">
+          <div>
+            <label for="night-start">Start Time</label>
+            <input id="night-start" type="time" />
+          </div>
+          <div>
+            <label for="night-end">Hard Stop Time</label>
+            <input id="night-end" type="time" />
+          </div>
+        </div>
+        <p style="margin:0; font-size:12px; color:var(--text-muted);">
+          Active downloads queued for night automatically pause at the Hard Stop Time and resume next night using the download archive.
+        </p>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:6px;">
+          <button type="button" onclick="closeModal('settings-modal')">Cancel</button>
+          <button type="button" class="primary" onclick="saveSettings()">Save Schedule</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Files / IDM Modal -->
+  <div id="files-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="files-modal-title">Completed Files</h2>
+        <button type="button" class="sm" onclick="closeModal('files-modal')">Close</button>
+      </div>
+      <div id="files-modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let state = { scheduler: null, jobs: [] };
+    let currentFilter = 'all';
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 2800);
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.remove('open');
+    }
+
+    function setFilter(f) {
+      currentFilter = f;
+      document.querySelectorAll('#filter-tabs .tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.filter === f);
+      });
+      renderJobs();
+    }
+
+    async function fetchState() {
+      try {
+        const res = await fetch('/api/state');
+        if (!res.ok) return;
+        state = await res.json();
+        renderHeader();
+        renderJobs();
+      } catch (_) {}
+    }
+
+    function renderHeader() {
+      const s = state.scheduler;
+      if (!s) return;
+
+      document.getElementById('clock-pill').textContent = `${s.now} (${s.timezone})`;
+      const pill = document.getElementById('window-pill');
+      const pauseBtn = document.getElementById('pause-all-btn');
+      pauseBtn.textContent = s.global_paused ? 'Resume All' : 'Pause All';
+
+      if (s.global_paused) {
+        pill.className = 'pill warn';
+        pill.innerHTML = `<span class="dot"></span> Paused`;
+      } else if (!s.night_window_enabled) {
+        pill.className = 'pill ok';
+        pill.innerHTML = `<span class="dot"></span> 24/7 Mode`;
+      } else if (s.window_active) {
+        pill.className = 'pill ok';
+        pill.innerHTML = `<span class="dot"></span> Night Active · Stops ${s.night_end}`;
+      } else {
+        pill.className = 'pill';
+        pill.innerHTML = `<span class="dot"></span> Waiting · Starts ${s.night_start}`;
+      }
+    }
+
+    function statusBadge(status) {
+      const map = {
+        completed: ['ok', 'Completed'],
+        downloading: ['ok', 'Downloading'],
+        queued: ['warn', 'Queued'],
+        paused: ['', 'Paused'],
+        failed: ['err', 'Failed'],
+      };
+      const [cls, label] = map[status] || ['', status];
+      return `<span class="pill ${cls}">${label}</span>`;
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderJobs() {
+      const list = document.getElementById('job-list');
+      const jobs = state.jobs || [];
+      const filtered = currentFilter === 'all' ? jobs : jobs.filter(j => j.status === currentFilter);
+
+      document.getElementById('queue-summary').textContent = `${filtered.length} of ${jobs.length} jobs`;
+
+      if (filtered.length === 0) {
+        list.innerHTML = `<div class="empty">No downloads in this view. Paste a YouTube link above to queue one.</div>`;
+        return;
+      }
+
+      list.innerHTML = filtered.map(j => {
+        const displayTitle = j.playlist_name && j.playlist_name !== 'Singles'
+          ? `${j.playlist_name} — ${j.title || j.url}`
+          : (j.title || j.url);
+
+        const qLabel = j.quality === 'audio' ? 'MP3' : `${j.quality}p`;
+        const modeLabel = j.mode === 'immediate' ? 'Immediate' : 'Night Window';
+
+        let actions = '';
+        if (j.status === 'queued' && j.mode === 'scheduled') {
+          actions += `<button class="sm" onclick="jobAction(${j.id}, 'start_now')">Start Now</button>`;
+        }
+        if (j.status === 'downloading' || j.status === 'queued') {
+          actions += `<button class="sm" onclick="jobAction(${j.id}, 'pause')">Pause</button>`;
+        }
+        if (j.status === 'paused') {
+          actions += `<button class="sm" onclick="jobAction(${j.id}, 'resume')">Resume</button>`;
+        }
+        if (j.status === 'failed') {
+          actions += `<button class="sm" onclick="jobAction(${j.id}, 'retry')">Retry</button>`;
+        }
+        if (j.status === 'completed' || j.output_path) {
+          actions += `<button class="sm" onclick="openFiles(${j.id})">Files / IDM</button>`;
+        }
+        actions += `<button class="sm danger" onclick="deleteJob(${j.id})">Remove</button>`;
+
+        const showProgress = j.status === 'downloading' || (j.progress > 0 && j.status !== 'completed');
+        const progressHtml = showProgress ? `
+          <div class="progress-wrap">
+            <div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100, j.progress || 0)}%"></div></div>
+            <div class="progress-stats num">
+              <span>${(j.progress || 0).toFixed(1)}% ${j.current_item ? '· Item ' + escapeHtml(j.current_item) : ''}</span>
+              <span>${escapeHtml(j.speed || '')} ${j.eta ? '· ETA ' + escapeHtml(j.eta) : ''}</span>
+            </div>
+          </div>` : '';
+
+        const errorHtml = j.error_msg ? `<div class="error-box">${escapeHtml(j.error_msg)}</div>` : '';
+
+        return `
+          <div class="job">
+            <div class="job-top">
+              <div>
+                <div class="job-title">${escapeHtml(displayTitle)}</div>
+                <div class="job-meta">
+                  ${statusBadge(j.status)}
+                  <span class="tag">${escapeHtml(qLabel)}</span>
+                  <span class="tag">${escapeHtml(modeLabel)}</span>
+                  ${j.playlist_items ? `<span class="tag">Items: ${escapeHtml(j.playlist_items)}</span>` : ''}
+                  ${j.subfolder ? `<span class="tag">/${escapeHtml(j.subfolder)}</span>` : ''}
+                </div>
+              </div>
+              <div class="job-actions">${actions}</div>
+            </div>
+            ${progressHtml}
+            ${errorHtml}
+          </div>`;
+      }).join('');
+    }
+
+    async function submitJob(mode) {
+      const urlEl = document.getElementById('url-input');
+      const url = urlEl.value.trim();
+      if (!url) {
+        showToast('Paste a YouTube URL first.');
+        urlEl.focus();
+        return;
+      }
+
+      const payload = {
+        url,
+        quality: document.getElementById('quality-select').value,
+        playlist_items: document.getElementById('items-input').value.trim(),
+        subfolder: document.getElementById('subfolder-input').value.trim(),
+        mode,
+      };
+
+      const res = await fetch('/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        showToast(await res.text());
+        return;
+      }
+      urlEl.value = '';
+      document.getElementById('items-input').value = '';
+      showToast(mode === 'immediate' ? 'Download started.' : 'Queued for night window.');
+      fetchState();
+    }
+
+    async function jobAction(id, action) {
+      await fetch(`/api/jobs/${id}/action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      fetchState();
+    }
+
+    async function deleteJob(id) {
+      await fetch(`/api/jobs/${id}`, { method: 'DELETE' });
+      fetchState();
+    }
+
+    async function toggleGlobalPause() {
+      const s = state.scheduler;
+      if (!s) return;
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          night_window_enabled: s.night_window_enabled,
+          night_start: s.night_start,
+          night_end: s.night_end,
+          global_paused: !s.global_paused,
+        }),
+      });
+      fetchState();
+    }
+
+    function openSettings() {
+      const s = state.scheduler;
+      if (!s) return;
+      document.getElementById('night-enabled').checked = s.night_window_enabled;
+      document.getElementById('night-start').value = s.night_start;
+      document.getElementById('night-end').value = s.night_end;
+      document.getElementById('settings-modal').classList.add('open');
+    }
+
+    async function saveSettings() {
+      const s = state.scheduler || {};
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          night_window_enabled: document.getElementById('night-enabled').checked,
+          night_start: document.getElementById('night-start').value,
+          night_end: document.getElementById('night-end').value,
+          global_paused: !!s.global_paused,
+        }),
+      });
+      if (!res.ok) {
+        showToast(await res.text());
+        return;
+      }
+      closeModal('settings-modal');
+      showToast('Schedule updated.');
+      fetchState();
+    }
+
+    async function openFiles(id) {
+      const res = await fetch(`/api/jobs/${id}/files`);
+      const files = await res.json();
+      document.getElementById('files-modal-title').textContent = 'Completed Files (Server / IDM)';
+      const body = document.getElementById('files-modal-body');
+      if (!files.length) {
+        body.innerHTML = `<p style="color:var(--text-muted); margin:0;">No media files found yet on disk.</p>`;
+      } else {
+        body.innerHTML = `<div class="file-list">` + files.map(f => `
+          <div class="file-item">
+            <span class="file-name">${escapeHtml(f)}</span>
+            <a class="btn sm" href="/api/download?path=${encodeURIComponent(f)}">Download</a>
+          </div>
+        `).join('') + `</div>`;
+      }
+      document.getElementById('files-modal').classList.add('open');
+    }
+
+    async function extractDirectLinks() {
+      const url = document.getElementById('url-input').value.trim();
+      if (!url) {
+        showToast('Paste a YouTube URL first.');
+        return;
+      }
+      const btn = document.getElementById('direct-btn');
+      btn.disabled = true;
+      btn.textContent = 'Extracting...';
+      try {
+        const res = await fetch('/api/direct-links', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url,
+            quality: document.getElementById('quality-select').value,
+            playlist_items: document.getElementById('items-input').value.trim(),
+          }),
+        });
+        if (!res.ok) {
+          showToast(await res.text());
+          return;
+        }
+        const data = await res.json();
+        document.getElementById('files-modal-title').textContent = 'Direct Stream URLs (for IDM)';
+        document.getElementById('files-modal-body').innerHTML = `
+          <p style="margin:0 0 10px; font-size:12px; color:var(--text-muted);">
+            Note: 720p/1080p returns separate video &amp; audio URLs. Use 360p for a single pre-merged stream, or queue above for automatic FFmpeg merge.
+          </p>
+          <textarea id="direct-links-box" readonly>${escapeHtml((data.links || []).join('\n'))}</textarea>
+          <div style="display:flex; justify-content:flex-end; margin-top:10px;">
+            <button type="button" class="primary" onclick="copyLinks()">Copy All</button>
+          </div>`;
+        document.getElementById('files-modal').classList.add('open');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Get Direct Links (IDM)';
+      }
+    }
+
+    function copyLinks() {
+      const box = document.getElementById('direct-links-box');
+      box.select();
+      navigator.clipboard.writeText(box.value);
+      showToast('Links copied to clipboard.');
+    }
+
+    fetchState();
+    setInterval(fetchState, 2000);
+  </script>
+</body>
+</html>

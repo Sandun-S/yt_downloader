@@ -1,0 +1,7 @@
+server
+yt-night-queue
+data/
+downloads/
+*.db
+*.db-shm
+*.db-wal
