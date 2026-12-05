@@ -3,6 +3,7 @@ package downloader
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 
 // ProgressUpdate reports live download progress from yt-dlp.
 type ProgressUpdate struct {
+	VideoID      string
 	Percent      float64
 	Speed        string
 	ETA          string
@@ -22,6 +24,13 @@ type ProgressUpdate struct {
 	PlaylistName string
 	Title        string
 	OutputPath   string
+	ItemDone     bool
+}
+
+// PlaylistProbe holds metadata discovered before downloading.
+type PlaylistProbe struct {
+	Title string
+	Items []store.JobItem
 }
 
 // Runner wraps yt-dlp execution and output parsing.
@@ -70,9 +79,9 @@ func (r *Runner) BuildArgs(job *store.Job) ([]string, error) {
 		"--no-overwrites",
 		"--windows-filenames",
 		"--download-archive", archivePath,
-		"--progress-template", "download:PROG:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
-		"--print", "before_dl:META:%(playlist_title|Singles)s|%(title)s",
-		"--print", "after_move:FILE:%(filepath)s",
+		"--progress-template", "download:PROG:%(info.id)s|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
+		"--print", "before_dl:META:%(id)s|%(playlist_title|Singles)s|%(title)s",
+		"--print", "after_move:FILE:%(id)s|%(filepath)s",
 		"-f", FormatSelector(job.Quality),
 		"-o", outTmpl,
 	}
@@ -134,35 +143,46 @@ func (r *Runner) Run(ctx context.Context, job *store.Job, onProgress func(Progre
 		switch {
 		case strings.HasPrefix(line, "PROG:"):
 			p := strings.TrimPrefix(line, "PROG:")
-			parts := strings.SplitN(p, "|", 3)
-			if len(parts) == 3 {
-				pctStr := strings.TrimSpace(strings.TrimSuffix(parts[0], "%"))
+			parts := strings.SplitN(p, "|", 4)
+			if len(parts) == 4 {
+				lastUpdate.VideoID = strings.TrimSpace(parts[0])
+				lastUpdate.ItemDone = false
+				pctStr := strings.TrimSpace(strings.TrimSuffix(parts[1], "%"))
 				if pct, err := strconv.ParseFloat(pctStr, 64); err == nil {
 					lastUpdate.Percent = pct
 				}
-				lastUpdate.Speed = strings.TrimSpace(parts[1])
-				lastUpdate.ETA = strings.TrimSpace(parts[2])
+				lastUpdate.Speed = strings.TrimSpace(parts[2])
+				lastUpdate.ETA = strings.TrimSpace(parts[3])
 				onProgress(lastUpdate)
 			}
 		case strings.HasPrefix(line, "META:"):
 			m := strings.TrimPrefix(line, "META:")
-			parts := strings.SplitN(m, "|", 2)
-			if len(parts) == 2 {
-				lastUpdate.PlaylistName = strings.TrimSpace(parts[0])
-				lastUpdate.Title = strings.TrimSpace(parts[1])
+			parts := strings.SplitN(m, "|", 3)
+			if len(parts) == 3 {
+				lastUpdate.VideoID = strings.TrimSpace(parts[0])
+				lastUpdate.PlaylistName = strings.TrimSpace(parts[1])
+				lastUpdate.Title = strings.TrimSpace(parts[2])
+				lastUpdate.ItemDone = false
 				onProgress(lastUpdate)
 			}
 		case strings.HasPrefix(line, "FILE:"):
-			absPath := strings.TrimSpace(strings.TrimPrefix(line, "FILE:"))
-			if rel, err := filepath.Rel(r.DownloadDir, absPath); err == nil {
-				// For playlists, point OutputPath to the playlist folder; for singles, keep relative file path.
-				lastUpdate.OutputPath = filepath.ToSlash(rel)
+			f := strings.TrimPrefix(line, "FILE:")
+			parts := strings.SplitN(f, "|", 2)
+			if len(parts) == 2 {
+				lastUpdate.VideoID = strings.TrimSpace(parts[0])
+				absPath := strings.TrimSpace(parts[1])
+				if rel, err := filepath.Rel(r.DownloadDir, absPath); err == nil {
+					lastUpdate.OutputPath = filepath.ToSlash(rel)
+				}
+				lastUpdate.Percent = 100
+				lastUpdate.ItemDone = true
+				onProgress(lastUpdate)
 			}
-			onProgress(lastUpdate)
 		case strings.Contains(line, "Downloading item "):
 			// Example: "[download] Downloading item 2 of 10"
 			if idx := strings.Index(line, "Downloading item "); idx != -1 {
 				lastUpdate.CurrentItem = strings.TrimSpace(strings.TrimPrefix(line[idx:], "Downloading item "))
+				lastUpdate.ItemDone = false
 				onProgress(lastUpdate)
 			}
 		}
@@ -183,6 +203,56 @@ func (r *Runner) Run(ctx context.Context, job *store.Job, onProgress func(Progre
 		return waitErr
 	}
 	return nil
+}
+
+// ProbePlaylist fetches playlist title and sub-video list via --flat-playlist -J.
+func (r *Runner) ProbePlaylist(ctx context.Context, rawURL, playlistItems string) (*PlaylistProbe, error) {
+	args := []string{"--flat-playlist", "-J", "--no-warnings"}
+	if items := strings.TrimSpace(playlistItems); items != "" {
+		args = append(args, "--playlist-items", items)
+	}
+	args = append(args, rawURL)
+
+	out, err := exec.CommandContext(ctx, r.BinPath, args...).Output()
+	if err != nil {
+		return nil, err
+	}
+
+	var parsed struct {
+		Type    string `json:"_type"`
+		Title   string `json:"title"`
+		Entries []struct {
+			ID            string `json:"id"`
+			Title         string `json:"title"`
+			PlaylistIndex int    `json:"playlist_index"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		return nil, err
+	}
+	if parsed.Type != "playlist" || len(parsed.Entries) == 0 {
+		return &PlaylistProbe{Title: parsed.Title}, nil
+	}
+
+	items := make([]store.JobItem, 0, len(parsed.Entries))
+	for i, e := range parsed.Entries {
+		idx := e.PlaylistIndex
+		if idx <= 0 {
+			idx = i + 1
+		}
+		title := e.Title
+		if title == "" {
+			title = e.ID
+		}
+		items = append(items, store.JobItem{
+			ItemIndex: idx,
+			VideoID:   e.ID,
+			Title:     title,
+			Status:    "queued",
+			Progress:  0,
+		})
+	}
+	return &PlaylistProbe{Title: parsed.Title, Items: items}, nil
 }
 
 // ExtractDirectLinks resolves raw stream URLs via yt-dlp -g for optional IDM use.

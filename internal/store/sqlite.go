@@ -10,6 +10,17 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// JobItem represents a single video within a playlist download job.
+type JobItem struct {
+	ID        int64   `json:"id"`
+	JobID     int64   `json:"job_id"`
+	ItemIndex int     `json:"item_index"`
+	VideoID   string  `json:"video_id"`
+	Title     string  `json:"title"`
+	Status    string  `json:"status"` // "queued" | "downloading" | "completed" | "skipped"
+	Progress  float64 `json:"progress"`
+}
+
 // Job represents a single download task (single video or playlist).
 type Job struct {
 	ID            int64     `json:"id"`
@@ -27,6 +38,7 @@ type Job struct {
 	CurrentItem   string    `json:"current_item"`
 	OutputPath    string    `json:"output_path"`
 	ErrorMsg      string    `json:"error_msg"`
+	Items         []JobItem `json:"items,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
@@ -90,6 +102,17 @@ func (s *Store) migrate(defaultStart, defaultEnd string) error {
 		created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL
 	);
+	CREATE TABLE IF NOT EXISTS job_items (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		job_id INTEGER NOT NULL,
+		item_index INTEGER NOT NULL,
+		video_id TEXT NOT NULL,
+		title TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'queued',
+		progress REAL NOT NULL DEFAULT 0,
+		FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
+	);
+	CREATE INDEX IF NOT EXISTS idx_job_items_job_id ON job_items(job_id);
 	CREATE TABLE IF NOT EXISTS settings (
 		id INTEGER PRIMARY KEY CHECK (id = 1),
 		night_window_enabled INTEGER NOT NULL DEFAULT 1,
@@ -113,10 +136,13 @@ func (s *Store) migrate(defaultStart, defaultEnd string) error {
 
 // ResetInterruptedJobs moves any jobs stuck in "downloading" back to "queued".
 func (s *Store) ResetInterruptedJobs() error {
-	_, err := s.db.Exec(`
+	if _, err := s.db.Exec(`
 		UPDATE jobs SET status = 'queued', speed = '', eta = '', updated_at = ?
 		WHERE status = 'downloading'
-	`, time.Now().UTC())
+	`, time.Now().UTC()); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE job_items SET status = 'queued' WHERE status = 'downloading'`)
 	return err
 }
 
@@ -173,7 +199,32 @@ func (s *Store) ListJobs() ([]Job, error) {
 		}
 		jobs = append(jobs, j)
 	}
-	return jobs, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	itemRows, err := s.db.Query(`
+		SELECT id, job_id, item_index, video_id, title, status, progress
+		FROM job_items ORDER BY job_id DESC, item_index ASC
+	`)
+	if err != nil {
+		return jobs, nil
+	}
+	defer itemRows.Close()
+
+	byJob := make(map[int64][]JobItem)
+	for itemRows.Next() {
+		var it JobItem
+		if err := itemRows.Scan(&it.ID, &it.JobID, &it.ItemIndex, &it.VideoID, &it.Title, &it.Status, &it.Progress); err == nil {
+			byJob[it.JobID] = append(byJob[it.JobID], it)
+		}
+	}
+	for i := range jobs {
+		if items, ok := byJob[jobs[i].ID]; ok {
+			jobs[i].Items = items
+		}
+	}
+	return jobs, nil
 }
 
 // GetJob returns a single job by ID.
@@ -230,10 +281,79 @@ func (s *Store) UpdateJob(j *Job) error {
 	return err
 }
 
-// DeleteJob removes a job record by ID.
+// DeleteJob removes a job record and its items by ID.
 func (s *Store) DeleteJob(id int64) error {
+	_, _ = s.db.Exec(`DELETE FROM job_items WHERE job_id = ?`, id)
 	_, err := s.db.Exec(`DELETE FROM jobs WHERE id = ?`, id)
 	return err
+}
+
+// EnsureJobItems inserts playlist sub-items if none exist yet for jobID.
+func (s *Store) EnsureJobItems(jobID int64, items []JobItem) error {
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(1) FROM job_items WHERE job_id = ?`, jobID).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 || len(items) == 0 {
+		return nil
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare(`
+		INSERT INTO job_items (job_id, item_index, video_id, title, status, progress)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, it := range items {
+		status := it.Status
+		if status == "" {
+			status = "queued"
+		}
+		if _, err := stmt.Exec(jobID, it.ItemIndex, it.VideoID, it.Title, status, it.Progress); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// UpdateJobItem updates status and progress for a specific video in a job.
+func (s *Store) UpdateJobItem(jobID int64, videoID, status string, progress float64) error {
+	_, err := s.db.Exec(`
+		UPDATE job_items SET status = ?, progress = ?
+		WHERE job_id = ? AND video_id = ?
+	`, status, progress, jobID, videoID)
+	return err
+}
+
+// GetJobItems returns all sub-items for a job ordered by item_index.
+func (s *Store) GetJobItems(jobID int64) ([]JobItem, error) {
+	rows, err := s.db.Query(`
+		SELECT id, job_id, item_index, video_id, title, status, progress
+		FROM job_items WHERE job_id = ? ORDER BY item_index ASC
+	`, jobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var items []JobItem
+	for rows.Next() {
+		var it JobItem
+		if err := rows.Scan(&it.ID, &it.JobID, &it.ItemIndex, &it.VideoID, &it.Title, &it.Status, &it.Progress); err != nil {
+			return nil, err
+		}
+		items = append(items, it)
+	}
+	return items, rows.Err()
 }
 
 // GetSettings returns the persisted scheduler settings.

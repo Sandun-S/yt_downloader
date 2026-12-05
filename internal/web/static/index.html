@@ -278,6 +278,50 @@
       word-break: break-word;
     }
 
+    /* Playlist Sub-videos Drawer */
+    .sub-list {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 280px;
+      overflow-y: auto;
+    }
+    .sub-item {
+      display: grid;
+      grid-template-columns: 32px 1fr auto;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    .sub-idx { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+    .sub-main { min-width: 0; }
+    .sub-title {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--text);
+    }
+    .sub-bar {
+      margin-top: 4px;
+      height: 3px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .sub-bar-fill {
+      height: 100%;
+      background: var(--primary);
+      transition: width 0.25s ease;
+    }
+    .sub-bar-fill.done { background: var(--ok-text); }
+
     .empty {
       text-align: center;
       padding: 40px 16px;
@@ -475,6 +519,16 @@
   <script>
     let state = { scheduler: null, jobs: [] };
     let currentFilter = 'all';
+    const expandedJobs = new Set();
+
+    function toggleExpand(id) {
+      if (expandedJobs.has(id)) {
+        expandedJobs.delete(id);
+      } else {
+        expandedJobs.add(id);
+      }
+      renderJobs();
+    }
 
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -569,7 +623,18 @@
         const qLabel = j.quality === 'audio' ? 'MP3' : `${j.quality}p`;
         const modeLabel = j.mode === 'immediate' ? 'Immediate' : 'Night Window';
 
+        const items = j.items || [];
+        const isPlaylist = items.length > 0;
+        const doneCount = items.filter(it => it.status === 'completed').length;
+        const overallPct = isPlaylist
+          ? items.reduce((sum, it) => sum + (it.status === 'completed' ? 100 : (it.progress || 0)), 0) / items.length
+          : (j.progress || 0);
+
         let actions = '';
+        if (isPlaylist) {
+          const isOpen = expandedJobs.has(j.id);
+          actions += `<button class="sm" onclick="toggleExpand(${j.id})">${isOpen ? 'Hide' : 'Videos'} (${doneCount}/${items.length})</button>`;
+        }
         if (j.status === 'queued' && j.mode === 'scheduled') {
           actions += `<button class="sm" onclick="jobAction(${j.id}, 'start_now')">Start Now</button>`;
         }
@@ -587,14 +652,40 @@
         }
         actions += `<button class="sm danger" onclick="deleteJob(${j.id})">Remove</button>`;
 
-        const showProgress = j.status === 'downloading' || (j.progress > 0 && j.status !== 'completed');
+        const showProgress = j.status === 'downloading' || (overallPct > 0 && j.status !== 'completed');
+        const leftLabel = isPlaylist
+          ? `${overallPct.toFixed(1)}% overall · ${doneCount}/${items.length} videos`
+          : `${(j.progress || 0).toFixed(1)}%`;
         const progressHtml = showProgress ? `
           <div class="progress-wrap">
-            <div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100, j.progress || 0)}%"></div></div>
+            <div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100, overallPct)}%"></div></div>
             <div class="progress-stats num">
-              <span>${(j.progress || 0).toFixed(1)}% ${j.current_item ? '· Item ' + escapeHtml(j.current_item) : ''}</span>
+              <span>${leftLabel}</span>
               <span>${escapeHtml(j.speed || '')} ${j.eta ? '· ETA ' + escapeHtml(j.eta) : ''}</span>
             </div>
+          </div>` : '';
+
+        const subListHtml = (isPlaylist && expandedJobs.has(j.id)) ? `
+          <div class="sub-list">
+            ${items.map(it => {
+              const pct = it.status === 'completed' ? 100 : (it.progress || 0);
+              const pill = it.status === 'completed'
+                ? `<span class="pill ok">Done</span>`
+                : it.status === 'downloading'
+                  ? `<span class="pill ok num">${pct.toFixed(0)}%</span>`
+                  : `<span class="pill">Queued</span>`;
+              return `
+                <div class="sub-item">
+                  <span class="sub-idx">#${String(it.item_index).padStart(2, '0')}</span>
+                  <div class="sub-main">
+                    <div class="sub-title" title="${escapeHtml(it.title)}">${escapeHtml(it.title)}</div>
+                    ${(it.status === 'downloading' || it.status === 'completed') ? `
+                      <div class="sub-bar"><div class="sub-bar-fill ${it.status === 'completed' ? 'done' : ''}" style="width:${Math.min(100, pct)}%"></div></div>
+                    ` : ''}
+                  </div>
+                  ${pill}
+                </div>`;
+            }).join('')}
           </div>` : '';
 
         const errorHtml = j.error_msg ? `<div class="error-box">${escapeHtml(j.error_msg)}</div>` : '';
@@ -615,6 +706,7 @@
               <div class="job-actions">${actions}</div>
             </div>
             ${progressHtml}
+            ${subListHtml}
             ${errorHtml}
           </div>`;
       }).join('');

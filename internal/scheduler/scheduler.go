@@ -170,7 +170,24 @@ func (s *Scheduler) runJob(ctx context.Context, cancel context.CancelFunc, job *
 		log.Printf("scheduler: mark downloading: %v", err)
 	}
 
+	// Best-effort playlist probe so UI can show all sub-videos immediately.
+	probeCtx, probeCancel := context.WithTimeout(ctx, 20*time.Second)
+	if probe, pErr := s.runner.ProbePlaylist(probeCtx, job.URL, job.PlaylistItems); pErr == nil && probe != nil {
+		if len(probe.Items) > 0 {
+			if probe.Title != "" && job.PlaylistName == "" {
+				job.PlaylistName = probe.Title
+			}
+			_ = s.store.EnsureJobItems(job.ID, probe.Items)
+			_ = s.store.UpdateJob(job)
+		} else if probe.Title != "" && job.Title == "" {
+			job.Title = probe.Title
+			_ = s.store.UpdateJob(job)
+		}
+	}
+	probeCancel()
+
 	var lastSave time.Time
+	var lastItemSave time.Time
 	err := s.runner.Run(ctx, job, func(u downloader.ProgressUpdate) {
 		if u.Title != "" {
 			job.Title = u.Title
@@ -187,6 +204,15 @@ func (s *Scheduler) runJob(ctx context.Context, cancel context.CancelFunc, job *
 		job.Progress = u.Percent
 		job.Speed = u.Speed
 		job.ETA = u.ETA
+
+		if u.VideoID != "" {
+			if u.ItemDone {
+				_ = s.store.UpdateJobItem(job.ID, u.VideoID, "completed", 100)
+			} else if time.Since(lastItemSave) >= 800*time.Millisecond {
+				lastItemSave = time.Now()
+				_ = s.store.UpdateJobItem(job.ID, u.VideoID, "downloading", u.Percent)
+			}
+		}
 
 		if time.Since(lastSave) >= 800*time.Millisecond {
 			lastSave = time.Now()
@@ -210,6 +236,13 @@ func (s *Scheduler) runJob(ctx context.Context, cancel context.CancelFunc, job *
 		latest.Status = "completed"
 		latest.Progress = 100
 		latest.ErrorMsg = ""
+		if items, iErr := s.store.GetJobItems(job.ID); iErr == nil {
+			for _, it := range items {
+				if it.Status != "completed" {
+					_ = s.store.UpdateJobItem(job.ID, it.VideoID, "completed", 100)
+				}
+			}
+		}
 		_ = s.store.UpdateJob(latest)
 		return
 	}
